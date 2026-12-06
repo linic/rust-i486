@@ -1,5 +1,5 @@
 # Builder image: Tiny Core with everything needed to compile Rust, and the build scripts.
-# Local only (rust-i586-builder:$TCL_VERSION), never pushed. tools/build.sh runs
+# Local only (rust-i486-builder:$TCL_VERSION), never pushed. tools/build.sh runs
 # tools/build-locally.sh in a container from it, with the source checkout and the build
 # tree in a directory mounted from the host, so they never end up in an image.
 ARG ARCHITECTURE

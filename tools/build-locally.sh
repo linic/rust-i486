@@ -2,24 +2,26 @@
 
 ###################################################################
 # Copyright (C) 2026  linic@hotmail.ca Subject to GPL-3.0 license.#
-# https://github.com/linic/rust-i586                              #
+# https://github.com/linic/rust-i486                              #
 ###################################################################
 
 ##################################################################
-# Build the rust i586 toolchain in COMPILE_DIR, in a 32-bit Tiny
+# Build the rust i486 toolchain in COMPILE_DIR, in a 32-bit Tiny
 # Core user space: on a Tiny Core machine (make build-locally), or
 # in the builder container (make build, see tools/build.sh).
-# COMPILE_DIR defaults to /home/tc/rust-$RUST_VERSION-i586 and can
+# COMPILE_DIR defaults to /home/tc/rust-$RUST_VERSION-i486 and can
 # be set in the environment.
 # Running it again with the same COMPILE_DIR resumes the build: the
 # clone is kept and x.py dist continues where it stopped.
+# Upstream Rust has no i486 Linux target: add-i486-target.sh adds
+# i486-unknown-linux-gnu to the clone before the build.
 ##################################################################
 
 usage()
 {
   echo "usage"
   REQUIRED_ARGUMENTS="RUST_VERSION CHANGE_ID CPU_CORES (see Makefile)"
-  CALL_EXAMPLE="./build-locally.sh 1.95.0 148671 6"
+  CALL_EXAMPLE="./build-locally.sh 1.99.1 160100 6"
   echo "$REQUIRED_ARGUMENTS"
   echo "For example: $CALL_EXAMPLE"
   echo "Note: consider running this in tmux to easily fix issues."
@@ -33,7 +35,9 @@ git_clone_rust()
     git clone --depth 1 --branch $RUST_VERSION https://github.com/rust-lang/rust
   fi
   cd "$RUST_GIT_DIR" || return 1
-  git submodule update --init --recursive
+  git submodule update --init --recursive || return 1
+  # The only change to the upstream source. It changes nothing when run again on a resumed build.
+  "$COMPILE_DIR/add-i486-target.sh" "$RUST_GIT_DIR"
 }
 
 # Fail in seconds rather than hours if the CA bundle cannot validate the hosts that
@@ -52,18 +56,23 @@ tls_check()
 build()
 {
   cd "$RUST_GIT_DIR" || return 1
-  export CFLAGS="-march=pentium"
-  export CXXFLAGS="-march=pentium"
+  # Tiny Core's gcc already defaults to -march=i486; this keeps it so if the default changes.
+  export CFLAGS="-march=i486"
+  export CXXFLAGS="-march=i486"
   export RUST_BACKTRACE=full
   # See the comment in config.additional_settings.toml for more details about why tools is set.
   # dist.src-tarball=false: skip the rustc-src and rustc-src-gpl source archives, which are not
   # published (the Rust project publishes the same source) and cost a long, disk-bound step.
+  # -latomic: LLVM is C++, and with -march=i486 gcc turns its 64-bit std::atomic operations into
+  # calls to libatomic (gcc_libs.tcz), since the i486 has no CMPXCHG8B. bootstrap passes the -l
+  # flags of llvm.ldflags on to the link of rustc_llvm (LLVM_LINKER_FLAGS), which is how -lz
+  # already gets there.
   ./configure --set change-id=$CHANGE_ID \
     --set build.extended=true --set build.build=i686-unknown-linux-gnu \
-    --set build.host=i586-unknown-linux-gnu --set build.target=i586-unknown-linux-gnu \
+    --set build.host=i486-unknown-linux-gnu --set build.target=i486-unknown-linux-gnu \
     --set build.tools=cargo,clippy,rustdoc \
     --set llvm.cflags='-lz -fcf-protection=none' --set llvm.cxxflags='-lz -fcf-protection=none' \
-    --set llvm.ldflags='-lz -fcf-protection=none' --set llvm.targets=X86 \
+    --set llvm.ldflags='-lz -latomic -fcf-protection=none' --set llvm.targets=X86 \
     --set llvm.download-ci-llvm=false --set dist.src-tarball=false
   # Check the configuration.
   cat bootstrap.toml
@@ -78,16 +87,20 @@ build()
   # RUN ./x.py check
   # Build the rust tools and the full installer. dist.sh keeps the complete output in
   # the log and returns the exit status of x.py, so a failed build stops here.
-  BUILD_LOG="rust-$RUST_VERSION-i586.build.log"
+  BUILD_LOG="rust-$RUST_VERSION-i486.build.log"
   "$COMPILE_DIR/dist.sh" "$BUILD_LOG" "$CPU_CORES" || return $?
 
   # Creating the release dir and copying the files in it (same names as tools/copy-artifacts.sh).
   RELEASE_DIR="$COMPILE_DIR/release"
-  RUST_TAR_GZ="rust-$RUST_VERSION-i586-unknown-linux-gnu.tar.gz"
+  RUST_TAR_GZ="rust-$RUST_VERSION-i486-unknown-linux-gnu.tar.gz"
   mkdir -pv "$RELEASE_DIR"
   cp "$RUST_GIT_DIR/build/dist/$RUST_TAR_GZ"  "$RELEASE_DIR/"
   cp "$RUST_GIT_DIR/$BUILD_LOG" "$RELEASE_DIR/"
-  cp "$RUST_GIT_DIR/bootstrap.toml" "$RELEASE_DIR/rust-$RUST_VERSION-i586.bootstrap.toml"
+  cp "$RUST_GIT_DIR/bootstrap.toml" "$RELEASE_DIR/rust-$RUST_VERSION-i486.bootstrap.toml"
+  # The change made to the upstream source, as a patch that applies to the release tag.
+  # --intent-to-add makes git diff include the new target file.
+  git -C "$RUST_GIT_DIR" add --intent-to-add compiler/rustc_target/src/spec/targets/i486_unknown_linux_gnu.rs
+  git -C "$RUST_GIT_DIR" diff --ignore-submodules > "$RELEASE_DIR/rust-$RUST_VERSION-i486.source.patch"
   cd "$RELEASE_DIR" || return 1
   sha512sum "$RUST_TAR_GZ" > "$RUST_TAR_GZ.sha512.txt"
   md5sum "$RUST_TAR_GZ" > "$RUST_TAR_GZ.md5.txt"
@@ -103,7 +116,7 @@ main()
   RUST_VERSION="$1"
   CHANGE_ID="$2"
   CPU_CORES="$3"
-  COMPILE_DIR="${COMPILE_DIR:-/home/tc/rust-$RUST_VERSION-i586}"
+  COMPILE_DIR="${COMPILE_DIR:-/home/tc/rust-$RUST_VERSION-i486}"
   RUST_GIT_DIR="$COMPILE_DIR/rust"
   SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
   mkdir -pv "$COMPILE_DIR"

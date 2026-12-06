@@ -1,39 +1,101 @@
-# rust-i586
+# rust-i486
 
-Builds a full Rust toolchain targeting `i586-unknown-linux-gnu` for use on the ThinkPad 560Z (Pentium II) running Tiny Core Linux. Rust's `i686-unknown-linux-gnu` target assumes a Pentium 4 (SSE2), which the Pentium II doesn't have (it has MMX but no SSE); the `i586` target assumes a plain Pentium.
+Builds a full Rust toolchain targeting `i486-unknown-linux-gnu` for 486-class PCs running Tiny Core Linux 17.x/x86. It is [rust-i586](https://github.com/linic/rust-i586) lowered by one CPU generation: same build, same Docker layout, same release files, plus one change to the Rust source.
 
-The build runs inside a Docker container based on Tiny Core Linux 17.1/x86 (`TCL_VERSION` in the Makefile). The key configure flags are:
+Status: the full toolchain has not been built yet. What has been checked so far is listed in "What was verified" below.
+
+## Why rust-i586 does not run on a 486
+
+Rust's `i586-unknown-linux-gnu` target tells LLVM the CPU is a `pentium`. For code generation, the difference that matters between LLVM's `pentium` and `i486` CPUs is `CMPXCHG8B`, the instruction an x86 CPU uses for any 64-bit atomic operation. The Pentium has it; the 486 does not. The standard library uses 64-bit atomics (thread IDs, for example), and LLVM itself, compiled with `-march=pentium`, inlines `CMPXCHG8B` for its 64-bit `std::atomic`s. Measured with QEMU's 486 model (see `tools/qemu-486-check.sh`):
+
+- `rustc -vV` from rust-i586 1.99.1 stops with "Illegal instruction" as a 486, and runs as a Pentium II;
+- a test program built for `i586-unknown-linux-gnu` dies before its first `println!`; built for `i486-unknown-linux-gnu`, it runs.
+
+## What is different from rust-i586
+
+### 1. The target
+
+Upstream Rust has no i486 Linux target (Rust 1.51 briefly listed tier 3 `i386`/`i486-unknown-linux-gnu` targets; today's target list has neither). `tools/add-i486-target.sh` adds one to the clone before the build. It touches three files:
+
+- `compiler/rustc_target/src/spec/targets/i486_unknown_linux_gnu.rs`, copied from `tools/i486_unknown_linux_gnu.rs`: the `i586-unknown-linux-gnu` target with `cpu = "i486"` and `max_atomic_width = 32`;
+- `compiler/rustc_target/src/spec/mod.rs`: registers the target, on the line after `i586-unknown-linux-gnu`;
+- `src/bootstrap/src/core/sanity.rs`: adds it to `STAGE0_MISSING_TARGETS`, because the stage0 compiler (the previous stable Rust) does not know it.
+
+The script can run again on a resumed build without changing anything, and stops with an error if the lines it looks for are gone (the upstream source changed). Each release publishes the resulting diff as `rust-$V-i486.source.patch`.
+
+`max_atomic_width = 32` means `AtomicU64` and `AtomicI64` do not exist on this target (`target_has_atomic = "64"` is false), as on `powerpc-unknown-linux-gnu`. Upstream builds rustc, cargo, clippy and rustdoc for that target, so the toolchain's own crates have fallbacks. See "Writing programs for this target".
+
+### 2. The build flags
 
 ```sh
-CFLAGS="-march=pentium"
-CXXFLAGS="-march=pentium"
+CFLAGS="-march=i486"
+CXXFLAGS="-march=i486"
 ./configure \
     --set change-id=<CHANGE_ID> \
     --set build.extended=true \
     --set build.build=i686-unknown-linux-gnu \
-    --set build.host=i586-unknown-linux-gnu \
-    --set build.target=i586-unknown-linux-gnu \
+    --set build.host=i486-unknown-linux-gnu \
+    --set build.target=i486-unknown-linux-gnu \
     --set build.tools=cargo,clippy,rustdoc \
     --set llvm.cflags='-lz -fcf-protection=none' \
     --set llvm.cxxflags='-lz -fcf-protection=none' \
-    --set llvm.ldflags='-lz -fcf-protection=none' \
+    --set llvm.ldflags='-lz -latomic -fcf-protection=none' \
     --set llvm.targets=X86 \
     --set llvm.download-ci-llvm=false \
     --set dist.src-tarball=false
 ```
 
-`dist.src-tarball=false` skips the two source archives (`rustc-$V-src` and `rustc-$V-src-gpl`) that `x.py dist` builds by default; see "Rebuilding from source" below.
+- `-march=i486` is already Tiny Core's default (its gcc is configured as `i486-pc-linux-gnu`); setting it keeps the build right if that default changes.
+- `-latomic`: with `-march=i486`, gcc compiles LLVM's 64-bit `std::atomic` operations into calls to libatomic (in `gcc_libs.tcz`), which picks a lock-based version on a 486. bootstrap passes the `-l` flags of `llvm.ldflags` on to the link of `rustc_llvm`, the same way `-lz` gets there.
 
-`tools/dist.sh` then runs `./x.py dist --set 'dist.compression-formats=["gz"]'`, so every package is compressed as `.tar.gz` only, instead of `.tar.gz` and `.tar.xz`. This setting is not in `bootstrap.toml`, because `configure` can't set a list for it.
+`tools/dist.sh` runs `./x.py dist --set 'dist.compression-formats=["gz"]'`, as in rust-i586.
 
-The `i586` target comes from [Building Rust for a Pentium 2](https://ww1.thecodecache.net/projects/p2-rust/). The target could theoretically make Rust work on original Pentiums, but there is an open bug ([#93059](https://github.com/rust-lang/rust/issues/93059)) about CET opcodes on i586 processors.
+### 3. Checks for instructions a 486 lacks
 
-### Rebuilding from source
+- `tools/check-i486.sh FILE...` disassembles ELF files with objdump and lists `cmpxchg8b`, `rdtsc`, `cmov`, `fcomi`, multi-byte NOPs, `endbr32`, MMX/SSE and a few others. The published image runs it on a test program and on `libstd-*.so`, and its build fails if they are not clean.
+- `tools/qemu-486-check.sh IMAGE` exports the image and runs rustc and cargo, a compile of `tools/i486-smoke.rs`, and the compiled program, all under `qemu-i386-static -cpu 486`.
 
-The toolchain is built from the unmodified upstream source at the version's tag. To rebuild it, you need:
+The two complement each other. QEMU's 486 model traps `cmov`, `cmpxchg8b`, `fcomi` and SSE, but runs multi-byte NOPs, `endbr32` and `rdtsc` as if a 486 had them. The static scan cannot tell code that checks the CPU first from code that doesn't: rustc and cargo contain thousands of SSE instructions (crates like memchr pick an SSE version at run time, only after CPUID says the CPU has it), so on the compiler itself `check-i486.sh` is a report to read, and `qemu-486-check.sh` is the test.
 
-- the source: the Rust project's source tarball (`https://static.rust-lang.org/dist/rustc-$V-src.tar.xz`) or the git tag;
-- the configuration: `rust-$V-i586.bootstrap.toml`, published in each GitHub release;
+## What was verified
+
+In a sandbox, before any full build:
+
+- Tiny Core 17.1/x86 itself targets the 486. Its 6.18 kernel is built with `CONFIG_M486=y` (minimum CPU family 4); its gcc is `i486-pc-linux-gnu` and defaults to `-march=i486`; glibc is compiled with `-march=i486 -mtune=i686`. Its gcc, git, openssl and curl run under QEMU as a 486.
+- C++ 64-bit atomics compiled with Tiny Core's gcc and `-march=i486` fail to link without `-latomic`, and with it they run correctly as a 486.
+- A target spec identical to `i486-unknown-linux-gnu` (JSON, with `-Zbuild-std` on Rust 1.99.1): the standard library builds; a test program with threads, locks, channels, a caught panic, floats through libm and i128 runs as a 486, a Pentium and a Pentium II. The same program built for `i586-unknown-linux-gnu` contains 6 `cmpxchg8b` and stops as a 486.
+- `tools/add-i486-target.sh` applies to the 1.99.1 tag, a second run changes nothing, and bootstrap accepts the new target: `./x.py build --stage 1 library --target i486-unknown-linux-gnu` (on x86_64, with CI LLVM) builds the patched compiler and the i486 standard library. With that compiler, `tools/i486-smoke.rs` built for the built-in `i486-unknown-linux-gnu` target runs as a 486, a Pentium and a Pentium II, and its `libstd-*.so` passes `check-i486.sh` (only `cpuid`, from std_detect).
+- `tools/qemu-486-check.sh` on the rust-i586 1.99.1 toolchain: everything passes as a Pentium II; `rustc -vV` fails as a 486.
+- `tools/check-i486.sh` runs in Tiny Core with GNU grep and sed (compiletc) and with busybox's.
+
+Not verified: the full `make build` (LLVM and the whole toolchain compiled for the i486 host, which is where `-latomic` matters), and real 486 hardware.
+
+## Limits
+
+- **Running rustc on a 486.** The toolchain is built to run there, but rust-i586 1.99.1's `librustc_driver` alone is 240 MB, and compiling takes far more RAM than most 486 machines have. As with the 560Z, the practical way is the Docker image on a fast machine, copying the binaries to the 486.
+- **486DX.** Tiny Core 17.1's kernel has no FPU emulation, and Rust's x87 floating point needs an FPU: a 486DX, or a 486SX with a 487.
+- **Kernel support is ending.** Linux 7.1 starts removing i486 support. Tiny Core 17.x uses 6.18, so it still boots on a 486; a later Tiny Core with a 7.x kernel will not.
+- **Tiny Core's own libraries are not entirely 486-clean.** `check-i486.sh` finds a few P6 instructions (`cmov`, `fcmov`, `fucomi`) in Tiny Core's `libc.so.6`, `libm.so.6` and `libgcc_s.so.1`, outside the paths tested: 70 common libm functions ran fine as a 486. If a program dies with "Illegal instruction" on real hardware, check those libraries too.
+- **x87 floating point**, as with rust-i586: see the comment in upstream's `i686_unknown_linux_gnu.rs` about precision issues without SSE2.
+
+### Writing programs for this target
+
+`AtomicU64` and `AtomicI64` are missing, so a crate that uses them without a fallback does not compile. Many crates already check `target_has_atomic = "64"` because of mips and powerpc (tokio and crossbeam, for example); for the others, `portable-atomic` provides a lock-based `AtomicU64` that works here.
+
+### If the first full build fails
+
+Likely places, in order:
+
+1. Undefined `__atomic_*_8` symbols when linking cargo or another tool: a C dependency needs libatomic too. Add `-Clink-arg=-latomic` for the target, for example in `tools/dist.sh`: `--set 'target.i486-unknown-linux-gnu.rustflags=["-Clink-arg=-latomic"]'` (configure cannot set lists).
+2. A crate in cargo, clippy or rustdoc that needs `AtomicU64` without a fallback: the error names it.
+3. `add-i486-target.sh` stops on a newer Rust: look at the three files and move the anchors.
+
+## Rebuilding from source
+
+The toolchain is built from the upstream source at the version's tag, plus the change from `tools/add-i486-target.sh`. To rebuild it, you need:
+
+- the source: the git tag (`https://github.com/rust-lang/rust`) and `rust-$V-i486.source.patch` from the GitHub release (`git apply` it in the checkout);
+- the configuration: `rust-$V-i486.bootstrap.toml`, published in each GitHub release;
 - the environment: Tiny Core 17.1/x86 with the packages in `tools/tce-load-build-requirements.sh`.
 
 The build also downloads the previous stable Rust as its bootstrap compiler (listed with sha256 checksums in `src/stage0`). A rebuild gives the same toolchain functionally, but not byte for byte: Rust builds are not fully reproducible by default, and Tiny Core's 17.x packages change over time.
@@ -43,23 +105,19 @@ The build also downloads the previous stable Rust as its bootstrap compiler (lis
 ### Downloading from GitHub releases
 
 ```sh
-./tools/github-release-download.sh 1.93.0
+./tools/github-release-download.sh 1.99.1
 ```
 
 ### Docker Images
 
-Available on Docker Hub:
-[https://hub.docker.com/repository/docker/linichotmailca/rust-i586/general](https://hub.docker.com/repository/docker/linichotmailca/rust-i586/general)
-
-From 1.96.0, the image is Tiny Core with the toolchain installed in `/usr/local` (without the documentation) and `compiletc` to link, so it can compile Rust programs directly:
+Published as `linichotmailca/rust-i486:<version>`. The image is Tiny Core with the toolchain installed in `/usr/local` (without the documentation), `compiletc` to link, and `check-i486`:
 
 ```sh
-docker run --rm -v "$PWD":/home/tc/src -w /home/tc/src linichotmailca/rust-i586:1.96.0 cargo build --release
+docker run --rm -v "$PWD":/home/tc/src -w /home/tc/src linichotmailca/rust-i486:1.99.1 cargo build --release
+docker run --rm -v "$PWD":/home/tc/src -w /home/tc/src linichotmailca/rust-i486:1.99.1 check-i486 target/release/<program>
 ```
 
-The container runs as the image's `tc` user (see `docker run --rm linichotmailca/rust-i586:1.96.0 id`). If your project belongs to another uid, add `--user "$(id -u):$(id -g)" -e HOME=/tmp`.
-
-The tarball is not in the image; get it from the GitHub release. Images up to 1.95.0 are the whole build tree instead (the 1.86.0 image takes ~42 GB pulled), with the tarball at `/home/tc/rust/build/dist/`.
+The container runs as the image's `tc` user. If your project belongs to another uid, add `--user "$(id -u):$(id -g)" -e HOME=/tmp`. The tarball is not in the image; get it from the GitHub release.
 
 ## Building
 
@@ -67,24 +125,18 @@ The tarball is not in the image; get it from the GitHub release. Images up to 1.
 `make build-locally` — works inside a 32-bit Tiny Core Linux user space.
 `make image` — only rebuilds the published image from `release/$RUST_VERSION`.
 
-Approximate build times:
-- `make build` for 1.99.1: 3h 11m on AMD Phenom II X6 + mechanical SATA + write-back settings + no src tarballs + no xz (build tree in a host directory)
-- `make build` for 1.97.0: 4h 16m on AMD Phenom II X6 + mechanical SATA + write-back settings (build tree in a host directory)
-- `make build` for 1.96.0: 3h 45m on AMD Phenom II X6 + mechanical SATA + write-back settings (build tree in a host directory)
-- `make build` for 1.95.0: ~15h on AMD Phenom II X6 + mechanical SATA (build tree inside the image)
-- `make build-locally` for 1.94.0: ~4h 48m on AMD Phenom II X6 + mechanical SATA
-- `make build` for 1.86.0: ~3h 8m on AMD FX-9590 + SATA III SSD
+No build time measured yet. The amount of code is the same as rust-i586 (3 h 11 min for 1.99.1 on an AMD Phenom II X6), so expect about the same.
 
 The `CHANGE_ID` build arg maps to Rust's `change-id` in `bootstrap.toml`. The correct value for each release appears near the end of the build log (no error is thrown if it's wrong — the build just prints it). Update it in the `Makefile`; `tools/build.sh` writes `docker-compose.yml` from the Makefile values.
 
 `make build` (`tools/build.sh`):
 
 1. builds a local builder image (`Dockerfile.builder`): Tiny Core with the build requirements and the scripts;
-2. runs `tools/build-locally.sh` in a container from it. The source checkout and the build tree go in `WORK_ROOT/RUST_VERSION` on the host (`WORK_ROOT` in the Makefile), not in an image. The directory is never deleted, and running `make build` again for the same version resumes the build;
-3. `tools/copy-artifacts.sh` copies the tarball, its checksums, the build log (`rust-$V-i586.build.log`) and `rust-$V-i586.bootstrap.toml` into `release/$V/`, and signs the tarball;
+2. runs `tools/build-locally.sh` in a container from it: clone, `add-i486-target.sh`, configure, `x.py dist`. The source checkout and the build tree go in `WORK_ROOT/RUST_VERSION` on the host (`WORK_ROOT` in the Makefile), not in an image. The directory is never deleted, and running `make build` again for the same version resumes the build;
+3. `tools/copy-artifacts.sh` copies the tarball, its checksums, the build log (`rust-$V-i486.build.log`), `rust-$V-i486.bootstrap.toml` and `rust-$V-i486.source.patch` into `release/$V/`, and signs the tarball;
 4. builds the published image (`Dockerfile`, through `docker-compose.yml`) with the toolchain installed from `release/$V/`.
 
-See `runbook/BUILD_AND_RELEASE.md` for the full procedure.
+See `runbook/BUILD_AND_RELEASE.md` for the full procedure, including the checks with `check-i486.sh` and `qemu-486-check.sh`.
 
 ## Certificate management
 
@@ -97,8 +149,6 @@ During `x.py dist`, the build downloads from three hosts:
 
 What gets downloaded is protected by hashes, not by certificate pinning. cargo checks every crate against the checksum in `Cargo.lock`, and bootstrap checks the stage0 tarballs against the sha256 values in `src/stage0`. Those hashes come from the `rust-lang/rust` clone at the release tag.
 
-Up to 1.94.0, the build compared each server's live certificates with copies committed in `certificates/` and stopped when a server had rotated its certificate. That check was removed for 1.95.0: it guarded hosts the build doesn't download from, and it broke every time a leaf certificate was renewed. See `certificates/README.md`.
-
 ### If the TLS check fails
 
 1. Save what each host presents: `tools/get-certificate.sh /tmp/certificates`.
@@ -107,12 +157,11 @@ Up to 1.94.0, the build compared each server's live certificates with copies com
 
 ## Related projects
 
+- [linic/rust-i586](https://github.com/linic/rust-i586) — the same toolchain for the Pentium (`i586-unknown-linux-gnu`), which this repo comes from
 - [linic/docker-tcl-core-x86](https://github.com/linic/docker-tcl-core-x86) — base TCL Docker image
-- [linic/openssl-i586](https://github.com/linic/openssl-i586) — OpenSSL build for i586
-- [linic/tcl-core-rust-i586](https://github.com/linic/tcl-core-rust-i586) — repackages the output of this repo into `.tcz` extensions loadable by Tiny Core Linux
+- [linic/tcl-core-rust-i586](https://github.com/linic/tcl-core-rust-i586) — repackages rust-i586 into `.tcz` extensions; an i486 toolchain would need the same, and its `.tcz` must depend on `gcc_libs.tcz` for libatomic
 
 ## Context
 
 - [Tiny Core Linux Forum — ThinkPad 560Z Core Project](http://forum.tinycorelinux.net/index.php/topic,26359.msg170383.html#msg170383)
-
-With the toolchain installed on TCL, it's possible to build Rust programs on the 560Z natively. Building is slow, but the Docker image contains the exact same compiler, so it is practical to build on a faster machine with the image (see "Docker Images" above) and copy the binaries to the 560Z.
+- [Linux 7.1 Expected To Begin Removing i486 CPU Support](https://phoronix.com/news/linux-7.1-phasing-out-i486) (Phoronix)

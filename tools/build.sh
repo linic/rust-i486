@@ -2,7 +2,7 @@
 
 ###################################################################
 # Copyright (C) 2025  linic@hotmail.ca Subject to GPL-3.0 license.#
-# https://github.com/linic/rust-i586                              #
+# https://github.com/linic/rust-i486                              #
 ###################################################################
 
 ##################################################################
@@ -20,7 +20,7 @@
 # again resumes the build.
 ##################################################################
 
-PARAMETER_ERROR_MESSAGE="ARCHITECTURE CHANGE_ID CPU_CORES RUST_VERSION TCL_VERSION WORK_ROOT are required. For example: ./build.sh x86 148671 6 1.95.0 17.1 /mnt/sdb1/rust-i586-work"
+PARAMETER_ERROR_MESSAGE="ARCHITECTURE CHANGE_ID CPU_CORES RUST_VERSION TCL_VERSION WORK_ROOT are required. For example: ./build.sh x86 160100 6 1.99.1 17.1 /mnt/sdb1/rust-i486-work"
 if [ ! $# -eq 6 ]; then
   echo $PARAMETER_ERROR_MESSAGE
   exit 1
@@ -39,8 +39,8 @@ WORK_ROOT=$6
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-BUILDER_IMAGE=rust-i586-builder:$TCL_VERSION
-CONTAINER=rust-i586-build
+BUILDER_IMAGE=rust-i486-builder:$TCL_VERSION
+CONTAINER=rust-i486-build
 WORK_DIR=$WORK_ROOT/$RUST_VERSION
 
 # docker-compose.yml is always written from the arguments (the Makefile values), so
@@ -57,8 +57,8 @@ services:
         - RUST_VERSION=$RUST_VERSION
         - TCL_VERSION=$TCL_VERSION
       tags:
-        - linichotmailca/rust-i586:$RUST_VERSION
-        - linichotmailca/rust-i586:latest
+        - linichotmailca/rust-i486:$RUST_VERSION
+        - linichotmailca/rust-i486:latest
       dockerfile: Dockerfile
 EOF
 
@@ -79,7 +79,7 @@ sudo docker run -d --name "$CONTAINER" \
   "$BUILDER_IMAGE" /home/tc/tools/build-locally.sh "$RUST_VERSION" "$CHANGE_ID" "$CPU_CORES" > /dev/null
 echo "Running in container $CONTAINER. It keeps running if this terminal closes."
 echo "Follow it with:   sudo docker logs -f $CONTAINER"
-echo "Complete x.py log: $WORK_DIR/rust/rust-$RUST_VERSION-i586.build.log"
+echo "Complete x.py log: $WORK_DIR/rust/rust-$RUST_VERSION-i486.build.log"
 STATUS="$(sudo docker wait "$CONTAINER")"
 if [ "$STATUS" != "0" ]; then
   echo "Build failed with exit status $STATUS. See: sudo docker logs $CONTAINER"
@@ -91,7 +91,7 @@ sudo docker rm "$CONTAINER" > /dev/null
 echo "3. Copying and signing the release files"
 "$SCRIPT_DIR/copy-artifacts.sh" "$RUST_VERSION" "$WORK_DIR"
 
-echo "4. Building linichotmailca/rust-i586:$RUST_VERSION"
+echo "4. Building linichotmailca/rust-i486:$RUST_VERSION"
 if ! sudo docker compose --progress=plain -f docker-compose.yml build; then
   echo "The image build failed. The release files are in ./release/$RUST_VERSION."
   echo "Fix the problem, then run: make image"

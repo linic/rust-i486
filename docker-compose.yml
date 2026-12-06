@@ -9,6 +9,6 @@ services:
         - RUST_VERSION=1.99.1
         - TCL_VERSION=17.1
       tags:
-        - linichotmailca/rust-i586:1.99.1
-        - linichotmailca/rust-i586:latest
+        - linichotmailca/rust-i486:1.99.1
+        - linichotmailca/rust-i486:latest
       dockerfile: Dockerfile

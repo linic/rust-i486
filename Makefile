@@ -1,4 +1,4 @@
-# Build rust-$RUST_VERSION-i586-unknown-linux-gnu.tar.gz
+# Build rust-$RUST_VERSION-i486-unknown-linux-gnu.tar.gz
 ARCHITECTURE=x86
 CHANGE_ID=160100
 CPU_CORES=6
@@ -6,7 +6,7 @@ RUST_VERSION=1.99.1
 TCL_VERSION=17.1
 # Host directory for the Docker build: one subdirectory per version holds the source
 # checkout and the build tree. Never deleted by the scripts.
-WORK_ROOT=/mnt/sdb1/rust-i586-work
+WORK_ROOT=/mnt/sdb1/rust-i486-work
 
 .PHONY: all build build-locally image
 

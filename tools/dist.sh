@@ -2,7 +2,7 @@
 
 ###################################################################
 # Copyright (C) 2026  linic@hotmail.ca Subject to GPL-3.0 license.#
-# https://github.com/linic/rust-i586                              #
+# https://github.com/linic/rust-i486                              #
 ###################################################################
 
 ##################################################################
@@ -18,7 +18,7 @@
 ##################################################################
 
 if [ ! $# -eq 2 ]; then
-  echo "LOG_FILE and CPU_CORES are required. For example: ./dist.sh rust-1.95.0-i586.build.log 6"
+  echo "LOG_FILE and CPU_CORES are required. For example: ./dist.sh rust-1.99.1-i486.build.log 6"
   exit 1
 fi
 LOG_FILE="$1"

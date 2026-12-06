@@ -2,7 +2,7 @@
 
 ###################################################################
 # Copyright (C) 2025  linic@hotmail.ca Subject to GPL-3.0 license.#
-# https://github.com/linic/rust-i586                              #
+# https://github.com/linic/rust-i486                              #
 ###################################################################
 
 ##################################################################
@@ -14,17 +14,18 @@
 set -e
 
 if [ ! $# -eq 2 ]; then
-  echo "RUST_VERSION and WORK_DIR are required. For example: ./copy-artifacts.sh 1.96.0 /mnt/sdb1/rust-i586-work/1.96.0"
+  echo "RUST_VERSION and WORK_DIR are required. For example: ./copy-artifacts.sh 1.99.1 /mnt/sdb1/rust-i486-work/1.99.1"
   exit 1
 fi
 RUST_VERSION=$1
 SOURCE_DIR=$2/release
 RELEASE_DIR=./release/$RUST_VERSION
-TAR_GZ=rust-$RUST_VERSION-i586-unknown-linux-gnu.tar.gz
+TAR_GZ=rust-$RUST_VERSION-i486-unknown-linux-gnu.tar.gz
 
 mkdir -p "$RELEASE_DIR"
 for FILE in "$TAR_GZ" "$TAR_GZ.sha512.txt" "$TAR_GZ.md5.txt" \
-    "rust-$RUST_VERSION-i586.build.log" "rust-$RUST_VERSION-i586.bootstrap.toml"; do
+    "rust-$RUST_VERSION-i486.build.log" "rust-$RUST_VERSION-i486.bootstrap.toml" \
+    "rust-$RUST_VERSION-i486.source.patch"; do
   cp "$SOURCE_DIR/$FILE" "$RELEASE_DIR/"
 done
 
