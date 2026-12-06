@@ -1,0 +1,14 @@
+services:
+  main:
+    build:
+      context: .
+      additional_contexts:
+        release: ./release/1.99.1
+      args:
+        - ARCHITECTURE=x86
+        - RUST_VERSION=1.99.1
+        - TCL_VERSION=17.1
+      tags:
+        - linichotmailca/rust-i586:1.99.1
+        - linichotmailca/rust-i586:latest
+      dockerfile: Dockerfile
