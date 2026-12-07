@@ -25,6 +25,13 @@ ENV CARGO_HTTP_CAINFO=/usr/local/etc/ssl/certs/ca-certificates.crt \
     SSL_CERT_DIR=/usr/local/etc/ssl/certs
 # check-i486 lists instructions a 486 does not have; see the comments in the script.
 COPY tools/check-i486.sh /usr/local/bin/check-i486
+# Programs that depend on portable-atomic or blake3 need the cfgs the toolchain itself is built
+# with (see tools/build-locally.sh). Cargo reads /.cargo/config.toml for every project below /,
+# whoever runs it. A RUSTFLAGS environment variable replaces it: add the cfgs there too.
+RUN sudo mkdir -p /.cargo \
+    && printf '%s\n' '[target.i486-unknown-linux-gnu]' \
+       'rustflags = ["--cfg", "portable_atomic_no_asm", "--cfg", "blake3_sse2_rust", "--cfg", "blake3_sse41_rust", "--cfg", "blake3_avx2_rust"]' \
+       | sudo tee /.cargo/config.toml > /dev/null
 # Check that the toolchain runs, can link a program, and that what ends up in programs (the
 # standard library and the program itself) has no instruction a 486 lacks. Every build of the
 # toolchain should pass this; a failure here means the target or the C flags are wrong.

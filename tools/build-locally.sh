@@ -74,6 +74,30 @@ build()
     --set llvm.cflags='-lz -fcf-protection=none' --set llvm.cxxflags='-lz -fcf-protection=none' \
     --set llvm.ldflags='-lz -latomic -fcf-protection=none' --set llvm.targets=X86 \
     --set llvm.download-ci-llvm=false --set dist.src-tarball=false
+  # Crates that recognize 32-bit x86 by name, or assume it has 64-bit atomics, need cfgs that
+  # their build scripts would set for i586/i686. bootstrap passes target.<triple>.rustflags to
+  # every crate built for that target (std, rustc, tools), not to build scripts.
+  # - portable_atomic_no_asm: rustc_data_structures takes AtomicU64 from portable-atomic on
+  #   targets without 64-bit atomics, and portable-atomic's x86 module imports core's AtomicU64
+  #   unconditionally (1.13.1 to 1.15.0 at least). This cfg, which its build script sets for
+  #   old compilers, leaves that module out: 64-bit atomics then use its lock-based fallback.
+  # - blake3_sse2_rust, blake3_sse41_rust, blake3_avx2_rust: blake3 (rustc_span) only knows
+  #   32-bit x86 as i386, i586 or i686, so for i486 its build script sets none of the cfgs its
+  #   x86 code needs. These are what it sets for i586: SIMD versions picked at run time after a
+  #   CPUID check, so a 486 uses the portable one.
+  # configure drops target rustflags, so the line goes into bootstrap.toml, under the
+  # [target.i486-unknown-linux-gnu] table configure writes. configure only writes bootstrap.toml
+  # when there is none: on a resumed build it exits with "Existing 'bootstrap.toml' detected"
+  # and the first run's file is kept, hence the check.
+  RUSTFLAGS_LINE='rustflags = ["--cfg", "portable_atomic_no_asm", "--cfg", "blake3_sse2_rust", "--cfg", "blake3_sse41_rust", "--cfg", "blake3_avx2_rust"]'
+  if ! grep -qxF "$RUSTFLAGS_LINE" bootstrap.toml; then
+    grep -qx '\[target\.i486-unknown-linux-gnu\]' bootstrap.toml \
+      || printf '\n[target.i486-unknown-linux-gnu]\n' >> bootstrap.toml
+    sed -i "/^\[target\.i486-unknown-linux-gnu\]\$/a\\
+$RUSTFLAGS_LINE" bootstrap.toml
+  fi
+  [ "$(grep -cxF "$RUSTFLAGS_LINE" bootstrap.toml)" = 1 ] && [ "$(grep -c '^rustflags = ' bootstrap.toml)" = 1 ] \
+    || { echo "bootstrap.toml must have exactly one rustflags line, the one for i486-unknown-linux-gnu"; return 1; }
   # Check the configuration.
   cat bootstrap.toml
   # Tiny Core keeps its CA bundle under /usr/local/etc/ssl and cargo does not look there
@@ -97,10 +121,20 @@ build()
   cp "$RUST_GIT_DIR/build/dist/$RUST_TAR_GZ"  "$RELEASE_DIR/"
   cp "$RUST_GIT_DIR/$BUILD_LOG" "$RELEASE_DIR/"
   cp "$RUST_GIT_DIR/bootstrap.toml" "$RELEASE_DIR/rust-$RUST_VERSION-i486.bootstrap.toml"
-  # The change made to the upstream source, as a patch that applies to the release tag.
-  # --intent-to-add makes git diff include the new target file.
+  # The changes made to the upstream source (add-i486-target.sh), as one patch for the release
+  # tag: the rust tree (--intent-to-add makes git diff include the new target file), then cargo's
+  # Cargo.toml in the src/tools/cargo submodule. git apply ignores the text before the first diff.
+  SOURCE_PATCH="$RELEASE_DIR/rust-$RUST_VERSION-i486.source.patch"
   git -C "$RUST_GIT_DIR" add --intent-to-add compiler/rustc_target/src/spec/targets/i486_unknown_linux_gnu.rs
-  git -C "$RUST_GIT_DIR" diff --ignore-submodules > "$RELEASE_DIR/rust-$RUST_VERSION-i486.source.patch"
+  {
+    echo "Changes made by rust-i486's tools/add-i486-target.sh to rust $RUST_VERSION."
+    echo "The [patch.crates-io] entry for cargo points to i486-patches/heapless-<version>: heapless"
+    echo "from crates.io, with its pool gated on target_has_atomic = \"64\" and #![allow(warnings)]."
+    echo "Run add-i486-target.sh on a checkout of the tag to recreate it."
+    echo
+    git -C "$RUST_GIT_DIR" diff --ignore-submodules
+    git -C "$RUST_GIT_DIR/src/tools/cargo" diff --src-prefix=a/src/tools/cargo/ --dst-prefix=b/src/tools/cargo/ -- Cargo.toml
+  } > "$SOURCE_PATCH"
   cd "$RELEASE_DIR" || return 1
   sha512sum "$RUST_TAR_GZ" > "$RUST_TAR_GZ.sha512.txt"
   md5sum "$RUST_TAR_GZ" > "$RUST_TAR_GZ.md5.txt"
